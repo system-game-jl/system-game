@@ -60,7 +60,13 @@
   #tour label.opt input { width:18px; height:18px; accent-color:#7fc8ff; }
   #tour .btns { display:flex; justify-content:space-between; gap:10px; margin-top:14px; }
   #tour .btns button { background:rgba(20,60,120,0.35); border:1px solid rgba(127,200,255,0.6); color:#bfe6ff; border-radius:6px; padding:8px 16px; }
-  #tourArrows { position:fixed; inset:0; pointer-events:none; }
+  #tourArrows { position:fixed; inset:0; pointer-events:none; z-index:61; }
+  /* Phones: keep the tour window short and at the top so the dock buttons and arrow labels stay visible */
+  @media (max-width: 600px) {
+    #tour { align-items:flex-start; padding-top:max(12px, env(safe-area-inset-top)); }
+    #tour .twin { max-height:calc(100vh - 210px); max-height:calc(100dvh - 210px); padding:14px 16px; font-size:14px; line-height:1.4; min-width:0; width:calc(100vw - 32px); box-sizing:border-box; }
+    #tour .btns button { padding:7px 14px; }
+  }
   #tourArrows[hidden] { display:none; }
   .tarrow { position:fixed; transform:translateX(-50%); text-align:center; color:#bfe6ff; text-shadow:0 0 8px #7fc8ff; pointer-events:none; }
   .tarrow .lbl { font:13px ui-monospace, Consolas, monospace; background:rgba(20,60,120,0.55); border:1px solid rgba(127,200,255,0.6); border-radius:6px; padding:3px 7px; white-space:nowrap; }
