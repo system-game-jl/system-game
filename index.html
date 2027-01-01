@@ -44,6 +44,29 @@
     color:#e6f4ff; text-shadow:0 0 6px rgba(120,200,255,0.9); font-family:ui-monospace, Consolas, monospace;
     white-space:pre-line; line-height:1.5; opacity:0; transform:scale(0.96); transition:opacity .35s ease, transform .35s ease; }
   #overlay .win.show { opacity:1; transform:scale(1); }
+  #overlay .win.sticky { max-height:min(78vh, 640px); overflow-y:auto; -webkit-overflow-scrolling:touch; font-size:14px; }
+  /* First-login welcome tour */
+  #tour { position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  #tour[hidden] { display:none; }
+  #tour .twin { pointer-events:auto; position:relative; min-width:280px; max-width:min(90vw,520px); max-height:70vh; overflow-y:auto; padding:22px 26px;
+    background:rgba(20,60,120,0.32); border:1px solid rgba(127,200,255,0.75); border-radius:10px;
+    box-shadow:0 0 24px rgba(80,170,255,0.55), inset 0 0 18px rgba(80,170,255,0.25);
+    backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px);
+    color:#e6f4ff; text-shadow:0 0 6px rgba(120,200,255,0.9); font-family:ui-monospace, Consolas, monospace; line-height:1.5; }
+  #tour .title { text-align:center; letter-spacing:3px; color:#9fd8ff; border-bottom:1px solid rgba(127,200,255,0.5); padding-bottom:8px; margin-bottom:10px; }
+  #tour .step { white-space:pre-line; }
+  #tour .docklist { display:none; }
+  #tour label.opt { display:flex; align-items:center; gap:8px; margin-top:14px; font-size:14px; cursor:pointer; }
+  #tour label.opt input { width:18px; height:18px; accent-color:#7fc8ff; }
+  #tour .btns { display:flex; justify-content:space-between; gap:10px; margin-top:14px; }
+  #tour .btns button { background:rgba(20,60,120,0.35); border:1px solid rgba(127,200,255,0.6); color:#bfe6ff; border-radius:6px; padding:8px 16px; }
+  #tourArrows { position:fixed; inset:0; pointer-events:none; }
+  #tourArrows[hidden] { display:none; }
+  .tarrow { position:fixed; transform:translateX(-50%); text-align:center; color:#bfe6ff; text-shadow:0 0 8px #7fc8ff; pointer-events:none; }
+  .tarrow .lbl { font:13px ui-monospace, Consolas, monospace; background:rgba(20,60,120,0.55); border:1px solid rgba(127,200,255,0.6); border-radius:6px; padding:3px 7px; white-space:nowrap; }
+  .tarrow .arr { font-size:30px; line-height:1; animation:bob 1.2s infinite; }
+  @keyframes bob { 50% { transform:translateY(6px); } }
+  #dock button.tourhl { opacity:1 !important; box-shadow:0 0 26px rgba(140,220,255,1); border-color:#bfe6ff; }
   #overlay .title { text-align:center; letter-spacing:3px; color:#9fd8ff; border-bottom:1px solid rgba(127,200,255,0.5); padding-bottom:8px; margin-bottom:10px; }
   #overlay .hint { text-align:center; font-size:12px; color:rgba(200,230,255,0.6); margin-top:10px; }
 </style>
@@ -52,6 +75,15 @@
 <video id="cam" autoplay muted playsinline></video>
 <h1>[ THE SYSTEM ]</h1>
 <div id="overlay"></div>
+<div id="tour" hidden>
+  <div class="twin" id="tourWin">
+    <div class="title" id="tourTitle">[ WELCOME TO THE SYSTEM ]</div>
+    <div class="step" id="tourStep"></div>
+    <label class="opt"><input type="checkbox" id="tourOptOut"> Don't show this at startup</label>
+    <div class="btns"><button type="button" id="tourClose">Close</button><button type="button" id="tourNext">Next</button></div>
+  </div>
+</div>
+<div id="tourArrows" hidden></div>
 
 <!-- Sign in: each player is a Supabase Auth user; their Players row is created automatically on sign-up -->
 <div id="auth">
@@ -93,12 +125,12 @@
   const setLog = (on) => { logOn = on; document.body.classList.toggle('quiet', !on); localStorage.setItem('showLog', on ? '1' : '0'); };
   setLog(localStorage.getItem('showLog') === '1');
 
-  const say = (text) => {
+  const say = (text, opts = {}) => {
     const div = document.createElement('div');
     div.className = 'panel';
     div.textContent = text;
     $('out').prepend(div);
-    showOverlay(text);
+    showOverlay(text, opts);
   };
 
   // Translucent System window: tap/click/Esc or say "close" to dismiss; fades out on its own
@@ -110,12 +142,13 @@
     win.classList.remove('show');
     setTimeout(() => win.remove(), 400);
   }
-  function showOverlay(text) {
+  // opts.sticky: stay open until dismissed (used by help, which is long); sticky windows scroll.
+  function showOverlay(text, opts = {}) {
     document.querySelectorAll('#overlay .win').forEach((w) => w.remove());
     clearTimeout(overlayTimer);
     const lines = text.split('\n');
     const win = document.createElement('div');
-    win.className = 'win';
+    win.className = 'win' + (opts.sticky ? ' sticky' : '');
     const title = document.createElement('div');
     title.className = 'title';
     title.textContent = '[ ' + (lines.length > 1 ? lines[0].split(' — ')[0] : 'SYSTEM').toUpperCase() + ' ]';
@@ -128,9 +161,9 @@
     win.onclick = hideOverlay;
     $('overlay').append(win);
     requestAnimationFrame(() => win.classList.add('show'));
-    overlayTimer = setTimeout(hideOverlay, 8000);
+    if (!opts.sticky) overlayTimer = setTimeout(hideOverlay, 8000);
   }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideOverlay(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hideOverlay(); if (tourOpen) endTour(); } });
 
   // Camera background: rear camera on phones, webcam on PCs, passthrough camera on Quest 3/3S when the browser allows it.
   // Falls back to the plain dark background if there's no camera or permission is denied.
@@ -190,7 +223,9 @@
     if (user) {
       $('who').textContent = user.email;
       if (localStorage.getItem('camera') !== '0') startCamera();
-    } else stopCamera();
+      if (tourCheckedFor !== user.id) { tourCheckedFor = user.id; startupTour(); }
+      else supabase.from('players').select('settings').single().then(({ data }) => { systemMuted = !!data?.settings?.muted; }, () => {});
+    } else { stopCamera(); tourCheckedFor = null; if (tourOpen) hideTour(); }
   }
 
   $('signup').onclick = async () => {
@@ -206,7 +241,317 @@
   };
   $('signout').onclick = async () => { await supabase.auth.signOut(); showGame(); };
 
-  // Commands
+  // ===== First-login welcome tour =====
+  // Shown at login while players.show_tour is true; "show onboarding screen" shows it any time.
+  // Does not fade on its own. Close / Next-on-last-step / Esc / voice "close" finish it and call mark_onboarded().
+  let tourOpen = false;
+  let tourStep = 0;
+  let tourCheckedFor = null;
+  const TOUR_STEPS = [
+    { title: '[ WELCOME TO THE SYSTEM ]',
+      text: 'Welcome to the System.\n\nThe System is your guide in this world. You speak to it, and it answers in this translucent display.\n\nHold the orb and say a command, such as "status", "inventory" or "help". You can also type a command with the keyboard icon.\n\nPress Next to see what the buttons at the bottom do.' },
+    { title: '[ THE SYSTEM CONTROLS ]',
+      text: 'The three buttons at the bottom of the screen:\n\n\u2328 Keyboard: type a command instead of speaking (Enter sends).\n\n\u25c8 Speak orb: hold to talk to the System (or hold the space bar).\n\n\u23fb Power: sign out.\n\nSay "help" at any time to list every command.' },
+  ];
+
+  function placeArrows() {
+    const box = $('tourArrows');
+    box.innerHTML = '';
+    const items = [['kbd', '\u2328 Type'], ['mic', '\u25c8 Hold to talk'], ['signout', '\u23fb Sign out']];
+    for (const [id, label] of items) {
+      const r = $(id).getBoundingClientRect();
+      const a = document.createElement('div');
+      a.className = 'tarrow';
+      a.style.left = (r.left + r.width / 2) + 'px';
+      a.style.top = Math.max(0, r.top - 62) + 'px';
+      const l = document.createElement('div'); l.className = 'lbl'; l.textContent = label;
+      const ar = document.createElement('div'); ar.className = 'arr'; ar.textContent = '\u2193';
+      a.append(l, ar);
+      box.append(a);
+    }
+  }
+
+  function renderTour() {
+    const st = TOUR_STEPS[tourStep];
+    $('tourTitle').textContent = st.title;
+    $('tourStep').textContent = st.text;
+    const last = tourStep === TOUR_STEPS.length - 1;
+    $('tourNext').textContent = last ? 'Done' : 'Next';
+    $('tourArrows').hidden = !last;
+    ['kbd', 'mic', 'signout'].forEach((id) => $(id).classList.toggle('tourhl', last));
+    if (last) placeArrows();
+  }
+
+  async function openTour(manual) {
+    hideOverlay();
+    tourOpen = true;
+    tourStep = 0;
+    $('tour').hidden = false;
+    // checkbox reflects the saved preference (checked = don't show at startup)
+    const { data } = await supabase.from('players').select('show_tour').single();
+    $('tourOptOut').checked = data ? data.show_tour === false : false;
+    renderTour();
+  }
+  function hideTour() {
+    tourOpen = false;
+    $('tour').hidden = true;
+    $('tourArrows').hidden = true;
+    ['kbd', 'mic', 'signout'].forEach((id) => $(id).classList.remove('tourhl'));
+  }
+  function endTour() { hideTour(); supabase.rpc('mark_onboarded').then(() => {}, () => {}); }
+
+  async function startupTour() {
+    try { await supabase.rpc('ensure_starter_kit'); } catch (e) {}
+    const { data, error } = await supabase.from('players').select('show_tour, settings').single();
+    if (error || !data) return; // v2 SQL not installed yet: no tour
+    systemMuted = !!data.settings?.muted;
+    if (data.show_tour !== false && !$('game').hidden) openTour(false);
+  }
+
+  $('tourNext').onclick = () => {
+    if (tourStep < TOUR_STEPS.length - 1) { tourStep++; renderTour(); }
+    else endTour();
+  };
+  $('tourClose').onclick = () => endTour();
+  // Tap on the tour window (not its buttons or checkbox) moves on, like Next
+  $('tourWin').onclick = (e) => { if (!e.target.closest('button, label, input')) $('tourNext').onclick(); };
+  $('tourOptOut').onchange = () => {
+    supabase.rpc('set_show_tour', { p_show: !$('tourOptOut').checked }).then(() => {}, () => {});
+  };
+  window.addEventListener('resize', () => { if (tourOpen && tourStep === TOUR_STEPS.length - 1) placeArrows(); });
+
+  // ===== Commands (v2) =====
+  // Call a server command (SECURITY DEFINER RPC). Each returns {"ok": bool, "text": "..."}.
+  async function rpc(fn, args = {}) {
+    const { data, error } = await supabase.rpc(fn, args);
+    if (error) {
+      if (/could not find the function|schema cache|does not exist/i.test(error.message || '')) return 'This command is not installed on the server yet.';
+      return 'System error: ' + error.message;
+    }
+    if (data && typeof data === 'object') return data.text ?? JSON.stringify(data);
+    return data == null ? null : String(data);
+  }
+
+  // Pending confirmation for dangerous commands (drop, abandon quest)
+  let pending = null; // { kind: 'drop' | 'abandon', name: string }
+
+  // PARSER_START
+  // Single command registry: the parser and the help overlay are both built from this list,
+  // so a new command shows up in "help" automatically.
+  //   name: label shown in help; phrases: example phrases shown in help; group: help heading
+  //   desc: short description; match: RegExp (or list) tested against the normalized text
+  //   run(m, text): does the command and returns overlay text (or null for nothing)
+  const NUM_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+    eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+    to: null, too: null, for: null };
+  const THIS = '(?: (?:this|that|it|these|those))?';
+
+  function normalizeCommand(raw) {
+    let t = String(raw || '').toLowerCase().replace(/[\u2018\u2019]/g, "'");
+    t = t.replace(/[.,!?;:"]+/g, ' ').replace(/\s+/g, ' ').trim();
+    t = t.replace(/^(?:(?:hey|ok|okay|hi) )?system\b ?/, '').trim();
+    t = t.replace(/^(?:please |can you |could you )/, '').trim();
+    t = t.replace(/ please$/, '').trim();
+    // number words -> digits only when they are quantities ("add two points")
+    // Only quantities: a number word right before "point(s)", or right after add/allocate/assign/put/spend/give
+    t = t.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b(?=\s+(?:attribute\s+)?points?\b)/g, (w) => String(NUM_WORDS[w]));
+    t = t.replace(/\b(add|allocate|assign|put|spend|give)\s+(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/g, (m, v, w) => v + ' ' + NUM_WORDS[w]);
+    t = t.replace(/\bby\s+(zero|one|two|three|four|five|six|seven|eight|nine|ten)\b/g, (m, w) => 'by ' + NUM_WORDS[w]);
+    t = t.replace(/\b(?:to|too|for) (points?|strength|agility|intelligence|vitality|perception|luck)\b/g, (m, w, off, s) => (/\b(?:add|allocate|assign|put|spend|give)\s$/.test(s.slice(0, off)) && /point/.test(w) ? '2 ' + w : m));
+    return t;
+  }
+
+  const cleanArg = (s) => String(s || '').replace(/^(?:the |my |a |an )/, '').replace(/ (?:please)$/, '').trim();
+
+  const REGISTRY = [
+    // --- confirmation answers (only meaningful while a drop/abandon is waiting) ---
+    { id: 'confirm', name: 'confirm', phrases: ['confirm'], group: 'Answers', desc: 'Confirm a drop or abandon', hidden: true,
+      match: /^(?:confirm|confirmed|yes|yes confirm|do it|yes do it|go ahead)$/,
+      run: async () => {
+        if (!pending) return 'Nothing to confirm.';
+        const p = pending; pending = null;
+        if (p.kind === 'drop') return await rpc('cmd_drop', { p_name: p.name });
+        return await rpc('cmd_quest_action', { p_action: 'abandon', p_name: p.name || null });
+      } },
+    { id: 'cancel', name: 'cancel', phrases: ['cancel'], group: 'Answers', desc: 'Cancel a drop or abandon', hidden: true,
+      match: /^(?:cancel|no|never mind|nevermind|don't|do not|stop)$/,
+      run: async () => { if (!pending) return null; const k = pending.kind; pending = null; return 'CANCELLED\n' + (k === 'drop' ? 'Nothing was dropped.' : 'Quest not abandoned.'); } },
+
+    // --- existing commands (unchanged behavior) ---
+    { id: 'log_show', name: 'show log', phrases: ['show log'], group: 'System', desc: 'Show the text log',
+      match: /^(?:show|unmute) (?:the )?(?:text )?log$/, run: async () => { setLog(true); return null; } },
+    { id: 'log_hide', name: 'hide log', phrases: ['hide log'], group: 'System', desc: 'Hide the text log',
+      match: /^(?:hide|mute) (?:the )?(?:text )?log$/, run: async () => { setLog(false); return null; } },
+    { id: 'camera_off', name: 'camera off', phrases: ['camera off'], group: 'System', desc: 'Turn off the camera background',
+      match: [/^(?:camera|cam) off$/, /^(?:turn off|hide|stop) (?:the )?camera$/], run: async () => { stopCamera(); return null; } },
+    { id: 'camera_on', name: 'camera on', phrases: ['camera on'], group: 'System', desc: 'Turn on the camera background',
+      match: [/^(?:camera|cam) on$/, /^(?:turn on|show|start) (?:the )?camera$/], run: async () => await commands.camera() },
+    { id: 'close', name: 'close', phrases: ['close'], group: 'System', desc: 'Close the System window',
+      match: /^(?:close|close it|close window|close panel|dismiss)$/, run: async () => { hideOverlay(); if (tourOpen) endTour(); return null; } },
+    { id: 'onboarding', name: 'show onboarding screen', phrases: ['show onboarding screen', 'show onboarding', 'onboarding'], group: 'System', desc: 'Show the welcome tour again',
+      match: [/^(?:show |open |start |replay |play )?(?:the )?(?:onboarding|on boarding|welcome tour|tour)(?: screen| again)?$/, /^show (?:me )?(?:the )?(?:onboarding|welcome)(?: screen)?$/],
+      run: async () => { await openTour(true); return null; } },
+
+    { id: 'status', name: 'status', phrases: ['status', 'show my stats'], group: 'Character', desc: 'Level, health, mana, stamina',
+      match: [/^(?:status|stats|my status|my stats)$/, /^(?:show|check|open|display) (?:my )?(?:status|stats|stat sheet)$/], run: async () => await commands.status() },
+    { id: 'help', name: 'help', phrases: ['help', 'what can I say'], group: 'System', desc: 'List every command',
+      match: [/^(?:help|commands|command list|list commands)$/, /^what can i (?:say|do)$/], run: async () => helpText(), sticky: true },
+
+    { id: 'appraise', name: 'appraise', phrases: ['appraise this', 'appraise [name]'], group: 'Look', desc: 'Appraise what the camera sees, or a named item',
+      match: [new RegExp('^(?:appraise|appraisal|appraise it)' + THIS + '$'), /^(?:appraise|appraisal) (.+)$/],
+      run: async (m) => { const n = cleanArg(m[1]); return (!n || /^(?:this|that|it)$/.test(n)) ? await commands.appraise() : await rpc('cmd_look', { p_name: n, p_mode: 'appraise' }); } },
+    { id: 'identify', name: 'identify', phrases: ['identify'], group: 'Look', desc: 'Identify what the camera sees',
+      match: [new RegExp('^identify' + THIS + '$'), /^identify (.+)$/],
+      run: async (m) => { const n = cleanArg(m[1]); return (!n || /^(?:this|that|it)$/.test(n)) ? await commands.identify() : await rpc('cmd_look', { p_name: n, p_mode: 'inspect' }); } },
+    { id: 'inspect', name: 'inspect', phrases: ['inspect this', 'what is that'], group: 'Look', desc: 'Quick plain description',
+      match: [new RegExp('^inspect' + THIS + '$'), /^what(?:'s| is| are) (?:this|that|it)$/, /^inspect (.+)$/, /^what(?:'s| is) (.+)$/],
+      run: async (m) => { const n = cleanArg(m[1]); return (!n || /^(?:this|that|it)$/.test(n)) ? await commands.inspect() : await rpc('cmd_look', { p_name: n, p_mode: 'inspect' }); } },
+
+    // --- character ---
+    { id: 'inventory', name: 'inventory', phrases: ['inventory', 'open bag'], group: 'Character', desc: 'Carried items and weight',
+      match: [/^(?:inventory|inventories|my inventory|bag|my bag)$/, /^(?:open|show|check|view|list) (?:my )?(?:inventory|bag)$/, /^what(?:'s| is) in my (?:bag|inventory)$/],
+      run: async () => await rpc('cmd_inventory') },
+    { id: 'skills', name: 'skills', phrases: ['skills', 'show abilities'], group: 'Character', desc: 'Skills, levels, costs, cooldowns',
+      match: [/^(?:skills|skill list|my skills|abilities|my abilities)$/, /^(?:show|open|list|check) (?:my )?(?:skills|abilities)$/],
+      run: async () => await rpc('cmd_skills') },
+    { id: 'wallet', name: 'wallet', phrases: ['wallet', 'check gold'], group: 'Character', desc: 'Your money',
+      match: [/^(?:wallet|my wallet|money|my money|gold|my gold|coins|currency)$/, /^(?:check|show|open) (?:my )?(?:wallet|gold|money|coins)$/, /^how much (?:money|gold) do i have$/],
+      run: async () => await rpc('cmd_wallet') },
+    { id: 'titles', name: 'titles', phrases: ['titles'], group: 'Character', desc: 'List your titles',
+      match: [/^(?:titles|title|my titles|my title)$/, /^(?:show|list|check) (?:my )?titles$/], run: async () => await rpc('cmd_titles') },
+    { id: 'equip_title', name: 'equip title', phrases: ['equip title [name]'], group: 'Character', desc: 'Change your equipped title',
+      match: [/^(?:equip|wear|set|change|use|switch to) (?:the |my )?title(?: (?:to|of))?(?: (.+))?$/, /^(?:equip|wear) (.+) title$/],
+      run: async (m) => await rpc('cmd_equip_title', { p_name: cleanArg(m[1]) }) },
+    { id: 'allocate', name: 'allocate points', phrases: ['allocate points', 'add 2 points to strength'], group: 'Character', desc: 'Assign unspent attribute points',
+      match: [
+        /^(?:allocate|attribute|unspent) points$/, /^allocate$/, /^(?:show|check) (?:my )?(?:unspent |attribute )?points$/,
+        /^(?:add|allocate|assign|put|spend|give) (\d+)(?: (?:points?|attribute points?))? (?:to|into|in|on) (?:my )?(.+)$/,
+        /^(?:add|allocate|assign|put|spend|give) (?:a |1 )?points? (?:to|into|in|on) (?:my )?(.+)$/,
+        /^(?:increase|raise|boost|upgrade) (?:my )?(.+?) by (\d+)$/,
+      ],
+      run: async (m, text) => {
+        if (m[1] === undefined && m[2] === undefined) {
+          const one = /point (?:to|into|in|on)/.test(text);
+          if (!one) return await rpc('cmd_allocate', { p_stat: null, p_points: null });
+          return await rpc('cmd_allocate', { p_stat: cleanArg(m[1] ?? ''), p_points: 1 });
+        }
+        if (m[2] !== undefined && /^\d+$/.test(m[2])) return await rpc('cmd_allocate', { p_stat: cleanArg(m[1]), p_points: parseInt(m[2], 10) });
+        if (m[2] !== undefined) return await rpc('cmd_allocate', { p_stat: cleanArg(m[2]), p_points: parseInt(m[1], 10) });
+        return await rpc('cmd_allocate', { p_stat: cleanArg(m[1]), p_points: 1 });
+      } },
+
+    // --- quests ---
+    { id: 'quests', name: 'quests', phrases: ['quests', 'quest log'], group: 'Quests', desc: 'Active and offered quests',
+      match: [/^(?:quests|quest|quest log|my quests)$/, /^(?:show|open|check|list) (?:my )?(?:quests|quest log)$/], run: async () => await rpc('cmd_quests') },
+    { id: 'accept', name: 'accept', phrases: ['accept quest [name]'], group: 'Quests', desc: 'Accept an offered quest',
+      match: [/^(?:accept|except)(?: (?:the |this |that)?\s*quest)?(?: (.+))?$/, /^i accept(?: (?:the )?quest)?(?: (.+))?$/],
+      run: async (m) => await rpc('cmd_quest_action', { p_action: 'accept', p_name: cleanArg(m[1]) || null }) },
+    { id: 'decline', name: 'decline', phrases: ['decline quest [name]'], group: 'Quests', desc: 'Decline an offered quest',
+      match: [/^(?:decline|refuse|reject|turn down)(?: (?:the |this |that)?\s*quest)?(?: (.+))?$/],
+      run: async (m) => await rpc('cmd_quest_action', { p_action: 'decline', p_name: cleanArg(m[1]) || null }) },
+    { id: 'abandon', name: 'abandon', phrases: ['abandon quest [name]'], group: 'Quests', desc: 'Abandon an active quest (asks to confirm)',
+      match: [/^(?:abandon|drop quest|quit quest|cancel quest|give up)(?: (?:the |this |that)?\s*quest)?(?: (.+))?$/],
+      run: async (m) => {
+        const name = cleanArg(m[1]).replace(/^quest /, '');
+        pending = { kind: 'abandon', name };
+        return 'CONFIRM\nAbandon ' + (name ? 'the quest "' + name + '"' : 'your active quest') + '? Say confirm.';
+      } },
+
+    // --- world ---
+    { id: 'map', name: 'map', phrases: ['map'], group: 'World', desc: 'Current area and safe-zone status',
+      match: [/^(?:map|my map)$/, /^(?:open|show) (?:the |my )?map$/], run: async () => await rpc('cmd_map') },
+    { id: 'where', name: 'where am I', phrases: ['where am I'], group: 'World', desc: 'Current area and safe-zone status',
+      match: [/^where am i$/, /^where are we$/, /^(?:my |current )?location$/, /^what area am i in$/], run: async () => await rpc('cmd_map') },
+    { id: 'navigate', name: 'navigate', phrases: ['navigate to [place]', 'set waypoint'], group: 'World', desc: 'Set a waypoint to a place',
+      match: [/^(?:navigate|navigation)(?: to| towards?)?(?: (.+))?$/, /^(?:set|add|create) (?:a |the )?waypoint(?: (?:to|at|for))?(?: (.+))?$/, /^(?:go|take me|guide me|lead me) to (.+)$/, /^waypoint(?: (.+))?$/, /^(?:clear|cancel|remove) (?:the )?waypoint$/],
+      run: async (m, text) => /^(?:clear|cancel|remove) /.test(text) ? await rpc('cmd_navigate', { p_place: 'clear' }) : await rpc('cmd_navigate', { p_place: cleanArg(m[1]) }) },
+
+    // --- items ---
+    { id: 'use_skill', name: 'use skill', phrases: ['use skill [name]'], group: 'Skills', desc: 'Use a skill, or hear its cooldown',
+      match: [/^(?:use|activate|trigger) (?:the |my )?skill(?: (.+))?$/, /^(?:use|activate) (.+) skill$/],
+      run: async (m) => await rpc('cmd_use_skill', { p_name: cleanArg(m[1]) }) },
+    { id: 'cast', name: 'cast', phrases: ['cast [skill]'], group: 'Skills', desc: 'Cast a skill, or hear its cooldown',
+      match: [/^cast(?: (?:the |my )?skill)?(?: (.+))?$/], run: async (m) => await rpc('cmd_use_skill', { p_name: cleanArg(m[1]) }) },
+    { id: 'equip', name: 'equip', phrases: ['equip [item]'], group: 'Items', desc: 'Equip an item',
+      match: [/^(?:equip|wear|wield)(?: (.+))?$/], run: async (m) => await rpc('cmd_equip', { p_name: cleanArg(m[1]) }) },
+    { id: 'unequip', name: 'unequip', phrases: ['unequip [item]'], group: 'Items', desc: 'Unequip an item',
+      match: [/^(?:unequip|un-equip|take off|remove)(?: (.+))?$/], run: async (m) => await rpc('cmd_unequip', { p_name: cleanArg(m[1]) }) },
+    { id: 'use', name: 'use', phrases: ['use [item]'], group: 'Items', desc: 'Use an item, such as a potion',
+      match: [/^(?:use|drink|consume|eat)(?: (.+))?$/],
+      run: async (m) => {
+        const n = cleanArg(m[1]);
+        if (n && !/potion|sword|clothes|scroll|food|bread/.test(n)) {
+          // "use power strike": if it isn't an item, try it as a skill
+          const r = await rpc('cmd_use_item', { p_name: n });
+          if (/not carrying/i.test(r || '')) { const s = await rpc('cmd_use_skill', { p_name: n }); if (!/no skill called/i.test(s || '')) return s; }
+          return r;
+        }
+        return await rpc('cmd_use_item', { p_name: n });
+      } },
+    { id: 'drop', name: 'drop', phrases: ['drop [item]'], group: 'Items', desc: 'Drop an item (asks to confirm)',
+      match: [/^(?:drop|discard|throw away)(?: (.+))?$/],
+      run: async (m) => {
+        const name = cleanArg(m[1]);
+        if (!name) return 'DROP\nDrop what? Say "drop" and an item name.';
+        pending = { kind: 'drop', name };
+        return 'CONFIRM\nDrop the ' + name.replace(/^an? /, '') + '? Say confirm.';
+      } },
+
+    // --- messages ---
+    { id: 'messages', name: 'messages', phrases: ['messages'], group: 'Messages', desc: 'Read System notifications',
+      match: [/^(?:messages|message|notifications|my messages)$/, /^(?:show|read|check|open|list) (?:my )?(?:messages|notifications)$/],
+      run: async () => await rpc('cmd_messages') },
+    { id: 'repeat', name: 'repeat that', phrases: ['repeat that'], group: 'Messages', desc: 'Repeat the last System reply',
+      match: [/^(?:repeat|repeat that|repeat it|say that again|say again|what did you say|pardon)$/],
+      run: async () => lastReply || await rpc('cmd_messages') },
+    { id: 'mark_read', name: 'mark read', phrases: ['mark read', 'mark messages read'], group: 'Messages', desc: 'Mark notifications read',
+      match: [/^mark (?:all |my |the )?(?:messages |notifications )?(?:as )?read$/, /^mark (?:as )?read$/, /^(?:clear|dismiss) (?:my )?(?:messages|notifications)$/],
+      run: async () => await rpc('cmd_mark_read') },
+
+    // --- settings ---
+    { id: 'settings', name: 'settings', phrases: ['settings'], group: 'System', desc: 'Show settings',
+      match: [/^(?:settings|setting|options|preferences)$/, /^(?:open|show) (?:my )?settings$/], run: async () => await rpc('cmd_settings') },
+    { id: 'mute', name: 'mute System', phrases: ['mute System', 'unmute System'], group: 'System', desc: 'Mute or unmute the System',
+      match: [/^(mute|unmute|silence)(?: (?:the )?system)?$/, /^(?:system )?(mute|unmute)$/, /^turn (on|off) (?:the )?(?:system )?(?:voice|sound)$/],
+      run: async (m) => {
+        let muted = null;
+        if (m[1] === 'unmute' || m[1] === 'on') muted = false;
+        else if (m[1] === 'mute' || m[1] === 'silence' || m[1] === 'off') muted = true;
+        const { data, error } = await supabase.rpc('cmd_mute', { p_muted: muted });
+        if (error) return 'System error: ' + error.message;
+        if (data && typeof data.muted === 'boolean') systemMuted = data.muted;
+        return data?.text ?? null;
+      } },
+  ];
+
+  function parseCommand(raw) {
+    const text = normalizeCommand(raw);
+    if (!text) return { id: 'empty', text };
+    for (const c of REGISTRY) {
+      for (const re of [].concat(c.match)) {
+        const m = text.match(re);
+        if (m) return { id: c.id, match: m, text, entry: c };
+      }
+    }
+    return { id: 'unknown', text };
+  }
+
+  // Help text is generated from REGISTRY, grouped, compact.
+  function helpText() {
+    const groups = [];
+    for (const c of REGISTRY) {
+      if (c.hidden) continue;
+      let g = groups.find((x) => x.name === c.group);
+      if (!g) groups.push((g = { name: c.group, lines: [] }));
+      g.lines.push(c.phrases.join(' / ') + ' — ' + c.desc);
+    }
+    return 'HELP\n' + groups.map((g) => g.name.toUpperCase() + '\n' + g.lines.join('\n')).join('\n');
+  }
+  // PARSER_END
+
+  let lastReply = null;
+  let systemMuted = false;
+
   const commands = {
     async status() {
       // Row-level security only returns the signed-in player's own row
@@ -214,13 +559,13 @@
         .from('players')
         .select('display_name, class, level, xp, hp, mp, stamina')
         .single();
-      if (error) return `System error: ${error.message}`;
+      if (error) return 'System error: ' + error.message;
       const maxHp = 100, maxMp = 50, maxSt = 100; // v1 starting maximums; later computed from VIT/INT/AGI
-      return `STATUS — ${data.display_name}\n` +
-             `Class: ${data.class}   Level: ${data.level}   XP: ${data.xp} / ${100 * data.level}\n` +
-             `Health: ${data.hp} / ${maxHp}\n` +
-             `Mana: ${data.mp} / ${maxMp}\n` +
-             `Stamina: ${data.stamina} / ${maxSt}`;
+      return 'STATUS — ' + data.display_name + '\n' +
+             'Class: ' + data.class + '   Level: ' + data.level + '   XP: ' + data.xp + ' / ' + (100 * data.level) + '\n' +
+             'Health: ' + data.hp + ' / ' + maxHp + '\n' +
+             'Mana: ' + data.mp + ' / ' + maxMp + '\n' +
+             'Stamina: ' + data.stamina + ' / ' + maxSt;
     },
     async close() { hideOverlay(); return null; },
     async appraise() { return await lookAt('appraise'); },
@@ -228,22 +573,20 @@
     async inspect() { return await lookAt('identify'); },
     async camera() { return (await startCamera()) || camStream ? 'Camera view on.' : 'No camera available. Using the dark background.'; },
     async log() { setLog(!logOn); return null; },
-    async help() {
-      return 'Available commands: status, appraise, identify, help, close, camera on, camera off. (More coming: appraise, inventory, skills, quests, map.)';
-    }
+    async help() { return helpText(); },
   };
 
   async function runCommand(raw) {
-    const text = raw.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(hey )?system[,:]? */, '');
-    if (!text) return;
-    if (/^(appraise|appraisal)( (this|that|it))?$/.test(text)) { say(await commands.appraise()); return; }
-    if (/^(identify|inspect)( (this|that|it))?$|^what is (this|that)$|^what's (this|that)$/.test(text)) { say(await commands.identify()); return; }
-    if (/^(show|hide|mute|unmute) (the )?(text )?log$/.test(text)) { setLog(/^(show|unmute)/.test(text)); return; }
-    if (/^(camera|cam) off$|^(turn off|hide|stop) (the )?camera$/.test(text)) { stopCamera(); return; }
-    if (/^(camera|cam) on$|^(turn on|show|start) (the )?camera$/.test(text)) { say(await commands.camera()); return; }
-    const handler = commands[text] || commands[text.split(' ')[0]];
-    const result = handler ? await handler() : `Unknown command: "${text}". Say "help".`;
-    if (result) say(result);
+    const parsed = parseCommand(raw);
+    if (parsed.id === 'empty') return;
+    // Any command other than confirm/cancel withdraws a pending drop/abandon
+    if (pending && parsed.id !== 'confirm' && parsed.id !== 'cancel') pending = null;
+    if (parsed.id === 'unknown') { say('Unknown command: "' + parsed.text + '". Say "help".'); return; }
+    const result = await parsed.entry.run(parsed.match, parsed.text);
+    if (result) {
+      say(result, { sticky: !!parsed.entry.sticky });
+      if (parsed.id !== 'repeat') lastReply = result;
+    }
   }
 
   $('kbd').onclick = () => {
