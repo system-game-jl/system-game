@@ -182,12 +182,12 @@
       return false;
     }
   }
-  function stopCamera() {
+  function stopCamera(remember) {
     camStream?.getTracks().forEach((t) => t.stop());
     camStream = null;
     $('cam').srcObject = null;
     document.body.classList.remove('camera');
-    localStorage.setItem('camera', '0');
+    if (remember) localStorage.setItem('camera', '0');
   }
 
   // Grab the current camera frame and ask the System what it is
@@ -383,7 +383,7 @@
     { id: 'log_hide', name: 'hide log', phrases: ['hide log'], group: 'System', desc: 'Hide the text log',
       match: /^(?:hide|mute) (?:the )?(?:text )?log$/, run: async () => { setLog(false); return null; } },
     { id: 'camera_off', name: 'camera off', phrases: ['camera off'], group: 'System', desc: 'Turn off the camera background',
-      match: [/^(?:camera|cam) off$/, /^(?:turn off|hide|stop) (?:the )?camera$/], run: async () => { stopCamera(); return null; } },
+      match: [/^(?:camera|cam) off$/, /^(?:turn off|hide|stop) (?:the )?camera$/], run: async () => { stopCamera(true); return null; } },
     { id: 'camera_on', name: 'camera on', phrases: ['camera on'], group: 'System', desc: 'Turn on the camera background',
       match: [/^(?:camera|cam) on$/, /^(?:turn on|show|start) (?:the )?camera$/], run: async () => await commands.camera() },
     { id: 'close', name: 'close', phrases: ['close'], group: 'System', desc: 'Close the System window',
