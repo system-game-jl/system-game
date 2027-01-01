@@ -15,10 +15,22 @@
   .row input { flex:1; width:auto; }
   .muted { color:#7f93b5; font-size:14px; }
   #mic.rec { background:#a3262f; }
+  /* Translucent System overlay */
+  #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; z-index:50; }
+  #overlay .win { pointer-events:auto; cursor:pointer; min-width:280px; max-width:min(90vw,520px); padding:22px 26px;
+    background:rgba(20,60,120,0.28); border:1px solid rgba(127,200,255,0.75); border-radius:10px;
+    box-shadow:0 0 24px rgba(80,170,255,0.55), inset 0 0 18px rgba(80,170,255,0.25);
+    backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px);
+    color:#e6f4ff; text-shadow:0 0 6px rgba(120,200,255,0.9); font-family:ui-monospace, Consolas, monospace;
+    white-space:pre-line; line-height:1.5; opacity:0; transform:scale(0.96); transition:opacity .35s ease, transform .35s ease; }
+  #overlay .win.show { opacity:1; transform:scale(1); }
+  #overlay .title { text-align:center; letter-spacing:3px; color:#9fd8ff; border-bottom:1px solid rgba(127,200,255,0.5); padding-bottom:8px; margin-bottom:10px; }
+  #overlay .hint { text-align:center; font-size:12px; color:rgba(200,230,255,0.6); margin-top:10px; }
 </style>
 </head>
 <body>
 <h1>[ THE SYSTEM ]</h1>
+<div id="overlay"></div>
 
 <!-- Sign in: each player is a Supabase Auth user; their Players row is created automatically on sign-up -->
 <div id="auth">
@@ -56,7 +68,39 @@
     div.className = 'panel';
     div.textContent = text;
     $('out').prepend(div);
+    showOverlay(text);
   };
+
+  // Translucent System window: tap/click/Esc or say "close" to dismiss; fades out on its own
+  let overlayTimer = null;
+  function hideOverlay() {
+    const win = document.querySelector('#overlay .win');
+    if (!win) return;
+    clearTimeout(overlayTimer);
+    win.classList.remove('show');
+    setTimeout(() => win.remove(), 400);
+  }
+  function showOverlay(text) {
+    document.querySelectorAll('#overlay .win').forEach((w) => w.remove());
+    clearTimeout(overlayTimer);
+    const lines = text.split('\n');
+    const win = document.createElement('div');
+    win.className = 'win';
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = '[ ' + (lines.length > 1 ? lines[0].split(' — ')[0] : 'SYSTEM').toUpperCase() + ' ]';
+    const body = document.createElement('div');
+    body.textContent = lines.length > 1 ? lines.slice(1).join('\n') : lines[0];
+    const hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = 'tap to close';
+    win.append(title, body, hint);
+    win.onclick = hideOverlay;
+    $('overlay').append(win);
+    requestAnimationFrame(() => win.classList.add('show'));
+    overlayTimer = setTimeout(hideOverlay, 8000);
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideOverlay(); });
 
   async function showGame() {
     const { data: { user } } = await supabase.auth.getUser();
@@ -94,8 +138,9 @@
              `Mana: ${data.mp} / ${maxMp}\n` +
              `Stamina: ${data.stamina} / ${maxSt}`;
     },
+    async close() { hideOverlay(); return null; },
     async help() {
-      return 'Available commands: status, help. (More coming: appraise, inventory, skills, quests, map.)';
+      return 'Available commands: status, help, close. (More coming: appraise, inventory, skills, quests, map.)';
     }
   };
 
@@ -103,7 +148,8 @@
     const text = raw.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(hey )?system[,:]? */, '');
     if (!text) return;
     const handler = commands[text] || commands[text.split(' ')[0]];
-    say(handler ? await handler() : `Unknown command: "${text}". Say "help".`);
+    const result = handler ? await handler() : `Unknown command: "${text}". Say "help".`;
+    if (result) say(result);
   }
 
   $('cmdForm').onsubmit = async (e) => {
