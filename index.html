@@ -242,13 +242,28 @@
     return c.toDataURL('image/jpeg', 0.8);
   }
 
+  function browserTimeZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; }
+    catch { return null; }
+  }
+
+  async function syncTimeZone() {
+    const timezone = browserTimeZone();
+    if (!timezone) return;
+    try {
+      const { error } = await supabase.rpc('cmd_set_timezone', { p_tz: timezone });
+      if (error) console.warn('Could not save time zone:', error.message);
+    } catch (err) { console.warn('Could not save time zone:', err); }
+  }
+
   async function callQuestsFn(payload) {
     const { data: { session } } = await supabase.auth.getSession();
     try {
+      const timezone = browserTimeZone();
       const res = await fetch(`${SUPABASE_URL}/functions/v1/quests`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session?.access_token}`, apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(timezone ? { ...payload, timezone } : payload),
       });
       const out = await res.json();
       if (!res.ok && !out?.text) throw new Error(out?.error || res.status);
@@ -267,7 +282,7 @@
     const nowMs = Date.now();
     const matches = (rows || []).filter((r) => {
       const q = r.quests;
-      if (q.expires_at && new Date(q.expires_at).getTime() < nowMs) return false;
+      if (q.expires_at && new Date(q.expires_at).getTime() <= nowMs) return false;
       if (qn && !q.title.toLowerCase().includes(qn)) return false;
       return (q.objectives || []).some((o, i) => (o?.type === 'photo' || o?.type === 'visit') && !r.progress?.objectives?.[String(i)]?.done);
     });
@@ -299,6 +314,7 @@
     document.body.classList.toggle('ingame', !!user);
     if (user) {
       $('who').textContent = user.email;
+      syncTimeZone();
       if (localStorage.getItem('camera') !== '0') startCamera();
       if (tourCheckedFor !== user.id) { tourCheckedFor = user.id; startupTour(); }
       else supabase.from('players').select('settings').single().then(({ data }) => { systemMuted = !!data?.settings?.muted; }, () => {});
@@ -499,7 +515,7 @@
               /^(?:become|i want to become|i want to be)(?: an?)? adventurer$/,
               /^(?:register|sign up)(?: me)? as an adventurer$/,
               /^(?:register|sign up|enroll)(?: (?:me|myself))? (?:with|at|in|to|for) (.+)$/,
-              /^join (?:the )?(.+? guild|dawes arboretum|highbanks(?: metro park)?|blendon woods(?: metro park)?|ariel[- ]foundation(?: park)?|order of the hidden woods)$/],
+              /^join (?:the )?(.+? guild|dawes arboretum|highbanks(?: metro park)?|blendon woods(?: metro park)?|ariel[- ]foundation(?: park)?|hogback(?: ridge)?(?: park| preserve| metro park)?|order of the hidden woods)$/],
       run: async (m) => {
         const g = cleanArg(m[1]);
         if (!g || /^(?:the |a )?(?:adventurers?'?s? )?guild(?: hall)?$/i.test(g)) {
@@ -522,7 +538,7 @@
       run: async () => await rpc('cmd_quest_board') },
 
     // --- real-world quests (v4) ---
-    { id: 'daily_quests', name: 'daily quests', phrases: ['daily quests', 'what are my daily quests'], group: 'Quests', desc: "Today's 3 real-world System daily quests (resets UTC midnight)",
+    { id: 'daily_quests', name: 'daily quests', phrases: ['daily quests', 'what are my daily quests'], group: 'Quests', desc: "Today's 3 real-world System daily quests (resets at midnight, your time)",
       match: [/^(?:daily|today'?s) quests?$/, /^(?:show|check|get|list|open) (?:my )?(?:daily|today'?s) quests?$/, /^what(?:'s| is| are) my (?:daily|today'?s) quests?$/],
       run: async () => {
         showOverlay('Loading daily quests...');
