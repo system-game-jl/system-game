@@ -17,8 +17,6 @@
   #mic.rec { background:#a3262f; }
   /* Translucent System overlay */
   body.quiet #out, body.quiet #micHint { display:none; }
-  .toggle input { width:auto; padding:0; }
-  .toggle { display:flex; align-items:center; gap:6px; font-size:14px; color:#7f93b5; margin:6px 0; cursor:pointer; }
   #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; z-index:50; }
   #overlay .win { pointer-events:auto; cursor:pointer; min-width:280px; max-width:min(90vw,520px); padding:22px 26px;
     background:rgba(20,60,120,0.28); border:1px solid rgba(127,200,255,0.75); border-radius:10px;
@@ -53,7 +51,6 @@
     <button type="button" id="mic" title="Hold to talk">🎤</button>
   </form>
   <p class="muted" id="micHint">Hold the 🎤 button (or the space bar when the box is empty) and speak a command.</p>
-  <label class="toggle"><input type="checkbox" id="showLog"> Show text log (off = overlay only)</label>
   <div id="out"></div>
   <button id="signout" class="muted">Sign out</button>
 </div>
@@ -68,9 +65,10 @@
 
   const $ = (id) => document.getElementById(id);
   // Text log on/off (remembered on this device). Default: off, overlay only.
-  const setLog = (on) => { document.body.classList.toggle('quiet', !on); $('showLog').checked = on; localStorage.setItem('showLog', on ? '1' : '0'); };
+  // No on-screen control: only the voice/typed commands "show log" / "hide log" change it.
+  let logOn = false;
+  const setLog = (on) => { logOn = on; document.body.classList.toggle('quiet', !on); localStorage.setItem('showLog', on ? '1' : '0'); };
   setLog(localStorage.getItem('showLog') === '1');
-  $('showLog').onchange = (e) => setLog(e.target.checked);
 
   const say = (text) => {
     const div = document.createElement('div');
@@ -148,9 +146,9 @@
              `Stamina: ${data.stamina} / ${maxSt}`;
     },
     async close() { hideOverlay(); return null; },
-    async log() { setLog(!$('showLog').checked); return null; },
+    async log() { setLog(!logOn); return null; },
     async help() {
-      return 'Available commands: status, help, close, show log, hide log. (More coming: appraise, inventory, skills, quests, map.)';
+      return 'Available commands: status, help, close. (More coming: appraise, inventory, skills, quests, map.)';
     }
   };
 
