@@ -14,6 +14,7 @@
   .row { display:flex; gap:8px; margin:8px 0; }
   .row input { flex:1; width:auto; }
   .muted { color:#7f93b5; font-size:14px; }
+  #mic.rec { background:#a3262f; }
 </style>
 </head>
 <body>
@@ -34,7 +35,9 @@
   <form id="cmdForm" class="row">
     <input id="cmd" autocomplete="off" placeholder="Speak to the System...">
     <button type="submit">Send</button>
+    <button type="button" id="mic" title="Hold to talk">🎤</button>
   </form>
+  <p class="muted" id="micHint">Hold the 🎤 button (or the space bar when the box is empty) and speak a command.</p>
   <div id="out"></div>
   <button id="signout" class="muted">Sign out</button>
 </div>
@@ -96,14 +99,64 @@
     }
   };
 
-  $('cmdForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const text = $('cmd').value.trim().toLowerCase().replace(/^system[, ]*/, '');
-    $('cmd').value = '';
+  async function runCommand(raw) {
+    const text = raw.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(hey )?system[,:]? */, '');
     if (!text) return;
     const handler = commands[text] || commands[text.split(' ')[0]];
     say(handler ? await handler() : `Unknown command: "${text}". Say "help".`);
+  }
+
+  $('cmdForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const raw = $('cmd').value;
+    $('cmd').value = '';
+    await runCommand(raw);
   };
+
+  // Voice input: hold to record, release to send audio to the "transcribe" Edge Function (Deepgram)
+  let recorder = null, chunks = [], stream = null;
+  async function startRec() {
+    if (recorder) return;
+    try {
+      stream = stream || await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) { return say(`Microphone blocked: ${err.message}`); }
+    chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    recorder.onstop = sendAudio;
+    recorder.start();
+    $('mic').classList.add('rec');
+    $('micHint').textContent = 'Listening... release to send.';
+  }
+  function stopRec() {
+    if (!recorder) return;
+    recorder.stop();
+    recorder = null;
+    $('mic').classList.remove('rec');
+    $('micHint').textContent = 'Transcribing...';
+  }
+  async function sendAudio() {
+    const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' });
+    const { data: { session } } = await supabase.auth.getSession();
+    try {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/transcribe`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session?.access_token}`, apikey: SUPABASE_ANON_KEY, 'Content-Type': blob.type },
+        body: blob,
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || res.status);
+      $('micHint').textContent = out.transcript ? `Heard: "${out.transcript}"` : "Didn't catch that. Try again.";
+      if (out.transcript) { $('cmd').value = out.transcript; await runCommand(out.transcript); $('cmd').value = ''; }
+    } catch (err) {
+      $('micHint').textContent = `Voice error: ${err.message}`;
+    }
+  }
+  const mic = $('mic');
+  mic.addEventListener('pointerdown', (e) => { e.preventDefault(); startRec(); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => mic.addEventListener(ev, stopRec));
+  document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat && !$('cmd').value && !$('game').hidden) { e.preventDefault(); startRec(); } });
+  document.addEventListener('keyup', (e) => { if (e.code === 'Space') stopRec(); });
 
   supabase.auth.onAuthStateChange(() => showGame());
   showGame();
