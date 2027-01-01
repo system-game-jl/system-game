@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The System — Prototype</title>
+<style>
+  body { background:#0b1020; color:#cfe3ff; font-family: system-ui, sans-serif; max-width:640px; margin:40px auto; padding:0 16px; }
+  h1 { color:#7fc8ff; letter-spacing:2px; font-weight:600; }
+  .panel { border:1px solid #2d5b8a; background:#101a33; border-radius:8px; padding:16px; margin:12px 0; white-space:pre-line; }
+  input, button { font-size:16px; padding:10px; border-radius:6px; border:1px solid #2d5b8a; background:#0f1930; color:#cfe3ff; }
+  input { width:calc(100% - 110px); }
+  button { cursor:pointer; background:#1d4f86; }
+  .row { display:flex; gap:8px; margin:8px 0; }
+  .row input { flex:1; width:auto; }
+  .muted { color:#7f93b5; font-size:14px; }
+</style>
+</head>
+<body>
+<h1>[ THE SYSTEM ]</h1>
+
+<!-- Sign in: each player is a Supabase Auth user; their Players row is created automatically on sign-up -->
+<div id="auth">
+  <div class="row"><input id="email" type="email" placeholder="Email"></div>
+  <div class="row"><input id="password" type="password" placeholder="Password"></div>
+  <div class="row">
+    <button id="signin">Sign in</button>
+    <button id="signup">Create player</button>
+  </div>
+</div>
+
+<div id="game" hidden>
+  <p class="muted">Signed in as <span id="who"></span>. Try typing <b>status</b> or <b>help</b>.</p>
+  <form id="cmdForm" class="row">
+    <input id="cmd" autocomplete="off" placeholder="Speak to the System...">
+    <button type="submit">Send</button>
+  </form>
+  <div id="out"></div>
+  <button id="signout" class="muted">Sign out</button>
+</div>
+
+<script type="module">
+  import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+  // system-game Supabase project (publishable key is browser-safe; RLS protects data)
+  const SUPABASE_URL = 'https://bhvopwbxhdljyitjumcu.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_o35gNWka43UTHP1CQMmCcw_baLcl7th';
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+  const $ = (id) => document.getElementById(id);
+  const say = (text) => {
+    const div = document.createElement('div');
+    div.className = 'panel';
+    div.textContent = text;
+    $('out').prepend(div);
+  };
+
+  async function showGame() {
+    const { data: { user } } = await supabase.auth.getUser();
+    $('auth').hidden = !!user;
+    $('game').hidden = !user;
+    if (user) $('who').textContent = user.email;
+  }
+
+  $('signup').onclick = async () => {
+    const { error } = await supabase.auth.signUp({ email: $('email').value, password: $('password').value });
+    if (error) return alert(error.message);
+    alert('Player created. If email confirmation is on, confirm your email, then sign in.');
+    showGame();
+  };
+  $('signin').onclick = async () => {
+    const { error } = await supabase.auth.signInWithPassword({ email: $('email').value, password: $('password').value });
+    if (error) return alert(error.message);
+    showGame();
+  };
+  $('signout').onclick = async () => { await supabase.auth.signOut(); showGame(); };
+
+  // Commands
+  const commands = {
+    async status() {
+      // Row-level security only returns the signed-in player's own row
+      const { data, error } = await supabase
+        .from('players')
+        .select('display_name, class, level, xp, hp, mp, stamina')
+        .single();
+      if (error) return `System error: ${error.message}`;
+      const maxHp = 100, maxMp = 50, maxSt = 100; // v1 starting maximums; later computed from VIT/INT/AGI
+      return `STATUS — ${data.display_name}\n` +
+             `Class: ${data.class}   Level: ${data.level}   XP: ${data.xp} / ${100 * data.level}\n` +
+             `Health: ${data.hp} / ${maxHp}\n` +
+             `Mana: ${data.mp} / ${maxMp}\n` +
+             `Stamina: ${data.stamina} / ${maxSt}`;
+    },
+    async help() {
+      return 'Available commands: status, help. (More coming: appraise, inventory, skills, quests, map.)';
+    }
+  };
+
+  $('cmdForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $('cmd').value.trim().toLowerCase().replace(/^system[, ]*/, '');
+    $('cmd').value = '';
+    if (!text) return;
+    const handler = commands[text] || commands[text.split(' ')[0]];
+    say(handler ? await handler() : `Unknown command: "${text}". Say "help".`);
+  };
+
+  supabase.auth.onAuthStateChange(() => showGame());
+  showGame();
+</script>
+</body>
+</html>
