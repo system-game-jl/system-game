@@ -17,6 +17,12 @@
   #mic.rec { background:#a3262f; }
   /* Translucent System overlay */
   body.quiet #out, body.quiet #micHint { display:none; }
+  /* Live camera background */
+  #cam { position:fixed; inset:0; width:100vw; height:100vh; object-fit:cover; z-index:-1; background:#0b1020; display:none; }
+  body.camera { background:transparent; }
+  body.camera #cam { display:block; }
+  body.camera h1, body.camera p.muted { text-shadow:0 0 6px #000, 0 0 2px #000; }
+  body.camera .panel, body.camera input, body.camera button { background-color:rgba(10,20,45,0.55); }
   #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; z-index:50; }
   #overlay .win { pointer-events:auto; cursor:pointer; min-width:280px; max-width:min(90vw,520px); padding:22px 26px;
     background:rgba(20,60,120,0.28); border:1px solid rgba(127,200,255,0.75); border-radius:10px;
@@ -30,6 +36,7 @@
 </style>
 </head>
 <body>
+<video id="cam" autoplay muted playsinline></video>
 <h1>[ THE SYSTEM ]</h1>
 <div id="overlay"></div>
 
@@ -109,11 +116,39 @@
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideOverlay(); });
 
+  // Camera background: rear camera on phones, webcam on PCs, passthrough camera on Quest 3/3S when the browser allows it.
+  // Falls back to the plain dark background if there's no camera or permission is denied.
+  let camStream = null;
+  async function startCamera() {
+    if (camStream || !navigator.mediaDevices?.getUserMedia) return false;
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      $('cam').srcObject = camStream;
+      document.body.classList.add('camera');
+      localStorage.setItem('camera', '1');
+      return true;
+    } catch (err) {
+      camStream = null;
+      document.body.classList.remove('camera');
+      return false;
+    }
+  }
+  function stopCamera() {
+    camStream?.getTracks().forEach((t) => t.stop());
+    camStream = null;
+    $('cam').srcObject = null;
+    document.body.classList.remove('camera');
+    localStorage.setItem('camera', '0');
+  }
+
   async function showGame() {
     const { data: { user } } = await supabase.auth.getUser();
     $('auth').hidden = !!user;
     $('game').hidden = !user;
-    if (user) $('who').textContent = user.email;
+    if (user) {
+      $('who').textContent = user.email;
+      if (localStorage.getItem('camera') !== '0') startCamera();
+    } else stopCamera();
   }
 
   $('signup').onclick = async () => {
@@ -146,9 +181,10 @@
              `Stamina: ${data.stamina} / ${maxSt}`;
     },
     async close() { hideOverlay(); return null; },
+    async camera() { return (await startCamera()) || camStream ? 'Camera view on.' : 'No camera available. Using the dark background.'; },
     async log() { setLog(!logOn); return null; },
     async help() {
-      return 'Available commands: status, help, close. (More coming: appraise, inventory, skills, quests, map.)';
+      return 'Available commands: status, help, close, camera on, camera off. (More coming: appraise, inventory, skills, quests, map.)';
     }
   };
 
@@ -156,6 +192,8 @@
     const text = raw.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(hey )?system[,:]? */, '');
     if (!text) return;
     if (/^(show|hide|mute|unmute) (the )?(text )?log$/.test(text)) { setLog(/^(show|unmute)/.test(text)); return; }
+    if (/^(camera|cam) off$|^(turn off|hide|stop) (the )?camera$/.test(text)) { stopCamera(); return; }
+    if (/^(camera|cam) on$|^(turn on|show|start) (the )?camera$/.test(text)) { say(await commands.camera()); return; }
     const handler = commands[text] || commands[text.split(' ')[0]];
     const result = handler ? await handler() : `Unknown command: "${text}". Say "help".`;
     if (result) say(result);
