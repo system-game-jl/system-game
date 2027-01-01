@@ -220,6 +220,77 @@
     } catch (err) { return `The System could not analyze that: ${err.message}`; }
   }
 
+  // Request GPS only when a command needs it (nearby guilds, place-guild registration, visit quest submit, daily POIs)
+  function getLocation(timeoutMs = 10000) {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy || 0 }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 15000 }
+      );
+    });
+  }
+
+  function captureFrame() {
+    const v = $('cam');
+    if (!camStream || !v.videoWidth) return null;
+    const scale = Math.min(1, 1024 / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+
+  async function callQuestsFn(payload) {
+    const { data: { session } } = await supabase.auth.getSession();
+    try {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/quests`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session?.access_token}`, apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const out = await res.json();
+      if (!res.ok && !out?.text) throw new Error(out?.error || res.status);
+      return out.text || 'Done.';
+    } catch (err) { return `The System could not process that quest action: ${err.message}`; }
+  }
+
+  async function submitQuest(questName) {
+    showOverlay('Checking quest...');
+    const { data: rows, error } = await supabase
+      .from('player_quests')
+      .select('quest_id, progress, quests!inner(id, title, objectives, expires_at)')
+      .eq('status', 'active');
+    if (error) return 'System error: ' + error.message;
+    const qn = (questName || '').toLowerCase();
+    const nowMs = Date.now();
+    const matches = (rows || []).filter((r) => {
+      const q = r.quests;
+      if (q.expires_at && new Date(q.expires_at).getTime() < nowMs) return false;
+      if (qn && !q.title.toLowerCase().includes(qn)) return false;
+      return (q.objectives || []).some((o, i) => (o?.type === 'photo' || o?.type === 'visit') && !r.progress?.objectives?.[String(i)]?.done);
+    });
+    if (matches.length === 0) {
+      return 'QUEST SUBMIT\nNo active photo or location visit quest' + (questName ? ' matching "' + questName + '"' : '') + ' found. Say "daily quests" or "quest progress".';
+    }
+    if (matches.length > 1) {
+      return 'QUEST SUBMIT\nWhich quest? Say "submit quest" and its name: ' + matches.map((m) => m.quests.title).join(', ') + '.';
+    }
+    const row = matches[0];
+    const obj = (row.quests.objectives || []).find((o, i) => (o?.type === 'photo' || o?.type === 'visit') && !row.progress?.objectives?.[String(i)]?.done);
+    if (obj.type === 'visit') {
+      showOverlay('Checking GPS location...');
+      const loc = await getLocation();
+      if (!loc) return 'QUEST SUBMIT\nLocation permission is required to verify "' + row.quests.title + '". Allow GPS and try again.';
+      return await callQuestsFn({ action: 'submit', quest_name: row.quests.title, proof_type: 'visit', lat: loc.lat, lng: loc.lng, accuracy: loc.accuracy });
+    }
+    const image = captureFrame();
+    if (!image) return 'QUEST SUBMIT\nNo camera view. Say "camera on" first, point at the target, then say "submit quest".';
+    showOverlay('Verifying photo...');
+    return await callQuestsFn({ action: 'submit', quest_name: row.quests.title, proof_type: 'photo', image });
+  }
+
   async function showGame() {
     const { data: { user } } = await supabase.auth.getUser();
     $('auth').hidden = !!user;
@@ -414,13 +485,30 @@
     { id: 'help', name: 'help', phrases: ['help', 'what can I say'], group: 'System', desc: 'List every command',
       match: [/^(?:help|commands|command list|list commands)$/, /^what can i (?:say|do)$/], run: async () => helpText(), sticky: true },
 
-    // --- guild (v3) ---
-    { id: 'guild_register', name: 'register with the guild', phrases: ['register with the guild', 'join the guild'], group: 'Guild', desc: "Join the Adventurer's Guild",
+    // --- guild (v3 + v4 place guilds & tiers) ---
+    { id: 'nearby_guilds', name: 'nearby guilds', phrases: ['nearby guilds', 'find a guild'], group: 'Guild', desc: 'List real-world place guilds near your GPS location',
+      match: [/^(?:nearby|local|close|closest) guilds?$/, /^(?:find|search|look for|show|list)(?: a| any| nearby| local)? guilds?(?: near me)?$/, /^what guilds are (?:nearby|near me|around here)$/],
+      run: async () => {
+        showOverlay('Scanning nearby guilds...');
+        const loc = await getLocation(8000);
+        return await rpc('cmd_nearby_guilds', { p_lat: loc?.lat ?? null, p_lng: loc?.lng ?? null });
+      } },
+    { id: 'guild_register', name: 'register with the guild', phrases: ['register with the guild', 'register with [guild]'], group: 'Guild', desc: "Join the Adventurer's Guild or a nearby place guild",
       match: [/^(?:register|sign up|enroll)(?: (?:me|myself))?(?: (?:with|at|in|to|for))?(?: (?:the |a ))?(?:adventurers?'?s? )?guild(?: hall)?$/,
               /^join (?:(?:the|a) )?(?:(?:the |a )?(?:adventurers?'?s? )?guild)$/,
               /^(?:become|i want to become|i want to be)(?: an?)? adventurer$/,
-              /^(?:register|sign up)(?: me)? as an adventurer$/],
-      run: async () => await rpc('cmd_guild_register', { p_guild: null }) },
+              /^(?:register|sign up)(?: me)? as an adventurer$/,
+              /^(?:register|sign up|enroll)(?: (?:me|myself))? (?:with|at|in|to|for) (.+)$/,
+              /^join (?:the )?(.+? guild|dawes arboretum|highbanks(?: metro park)?|blendon woods(?: metro park)?|ariel[- ]foundation(?: park)?|order of the hidden woods)$/],
+      run: async (m) => {
+        const g = cleanArg(m[1]);
+        if (!g || /^(?:the |a )?(?:adventurers?'?s? )?guild(?: hall)?$/i.test(g)) {
+          return await rpc('cmd_guild_register', { p_guild: null });
+        }
+        showOverlay('Checking location for ' + g + '...');
+        const loc = await getLocation(8000);
+        return await rpc('cmd_guild_register', { p_guild: g, p_lat: loc?.lat ?? null, p_lng: loc?.lng ?? null, p_accuracy: loc?.accuracy ?? null });
+      } },
     { id: 'guild', name: 'guild', phrases: ['guild', 'guild rank', 'guild info'], group: 'Guild', desc: 'Your guild, rank, points and points to the next rank',
       match: [/^(?:guild|my guild|guilds|guild rank|my guild rank|guild info|guild information|guild status|guild points|my guild points)$/,
               /^(?:show|check|open|view) (?:my )?(?:guild|guild rank|guild info|guild status|guild points)$/,
@@ -432,6 +520,27 @@
               /^(?:guild quests|available quests|available guild quests)$/,
               /^(?:show|list|check) (?:the )?(?:available|guild) quests$/],
       run: async () => await rpc('cmd_quest_board') },
+
+    // --- real-world quests (v4) ---
+    { id: 'daily_quests', name: 'daily quests', phrases: ['daily quests', 'what are my daily quests'], group: 'Quests', desc: "Today's 3 real-world System daily quests (resets UTC midnight)",
+      match: [/^(?:daily|today'?s) quests?$/, /^(?:show|check|get|list|open) (?:my )?(?:daily|today'?s) quests?$/, /^what(?:'s| is| are) my (?:daily|today'?s) quests?$/],
+      run: async () => {
+        showOverlay('Loading daily quests...');
+        const loc = await getLocation(6000);
+        return await callQuestsFn({ action: 'daily', lat: loc?.lat ?? null, lng: loc?.lng ?? null });
+      } },
+    { id: 'submit_quest', name: 'submit quest', phrases: ['submit quest [name]', 'submit'], group: 'Quests', desc: 'Submit live photo or GPS proof for an active quest',
+      match: [/^submit(?: (?:the |this |that )?quest)?(?: (.+))?$/, /^(?:verify|complete|turn in) (?:the |this )?quest(?: (.+))?$/],
+      run: async (m) => await submitQuest(cleanArg(m[1]) || null) },
+    { id: 'quest_progress', name: 'quest progress', phrases: ['quest progress', 'quest progress [name]'], group: 'Quests', desc: 'Detailed objective progress for active quests',
+      match: [/^(?:show |check )?(?:my )?quest progress(?: (.+))?$/, /^progress(?: on| for)?(?: (?:the )?quest)?(?: (.+))?$/, /^what(?:'s| is) my quest progress$/],
+      run: async (m) => await rpc('cmd_quest_progress', { p_name: cleanArg(m[1]) || null }) },
+    { id: 'quest_timer', name: 'start/stop quest timer', phrases: ['start quest timer [name]', 'stop quest timer'], group: 'Quests', desc: 'Start or stop a timed quest objective',
+      match: [/^(start|stop)(?: (?:the |my )?quest)? timer(?: (?:for )?(.+))?$/, /^(start|stop) timer(?: (?:for )?(.+))?$/],
+      run: async (m) => await rpc('cmd_quest_timer', { p_action: m[1], p_name: cleanArg(m[2]) || null }) },
+    { id: 'talk', name: 'talk to [npc]', phrases: ['talk to [npc]'], group: 'World', desc: 'Speak with an NPC (advances talk objectives)',
+      match: [/^(?:talk|speak|chat)(?: to| with) (.+)$/],
+      run: async (m) => await rpc('cmd_talk', { p_npc: cleanArg(m[1]) }) },
 
     { id: 'appraise', name: 'appraise', phrases: ['appraise this', 'appraise [name]'], group: 'Look', desc: 'Appraise what the camera sees, or a named item',
       match: [new RegExp('^(?:appraise|appraisal|appraise it)' + THIS + '$'), /^(?:appraise|appraisal) (.+)$/],
