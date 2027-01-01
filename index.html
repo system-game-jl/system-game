@@ -277,6 +277,16 @@
     }
   }
 
+  // Phones: end the tour window above the arrow labels over the dock buttons
+  function fitTour() {
+    const w = $('tourWin');
+    if (window.innerWidth > 600) { w.style.maxHeight = ''; return; }
+    const btnTop = Math.min(...['kbd', 'mic', 'signout'].map((id) => $(id).getBoundingClientRect().top));
+    const labelsTop = btnTop - 72; // arrow + label sit about 62px above the buttons
+    const avail = labelsTop - w.getBoundingClientRect().top - 12;
+    w.style.maxHeight = Math.max(150, avail) + 'px';
+  }
+
   function renderTour() {
     const st = TOUR_STEPS[tourStep];
     $('tourTitle').textContent = st.title;
@@ -286,6 +296,7 @@
     $('tourArrows').hidden = !last;
     ['kbd', 'mic', 'signout'].forEach((id) => $(id).classList.toggle('tourhl', last));
     if (last) placeArrows();
+    fitTour();
   }
 
   async function openTour(manual) {
@@ -324,7 +335,7 @@
   $('tourOptOut').onchange = () => {
     supabase.rpc('set_show_tour', { p_show: !$('tourOptOut').checked }).then(() => {}, () => {});
   };
-  window.addEventListener('resize', () => { if (tourOpen && tourStep === TOUR_STEPS.length - 1) placeArrows(); });
+  window.addEventListener('resize', () => { if (tourOpen) { if (tourStep === TOUR_STEPS.length - 1) placeArrows(); fitTour(); } });
 
   // ===== Commands (v2) =====
   // Call a server command (SECURITY DEFINER RPC). Each returns {"ok": bool, "text": "..."}.
