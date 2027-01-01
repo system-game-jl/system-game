@@ -14,7 +14,20 @@
   .row { display:flex; gap:8px; margin:8px 0; }
   .row input { flex:1; width:auto; }
   .muted { color:#7f93b5; font-size:14px; }
-  #mic.rec { background:#a3262f; }
+  /* Minimal in-game UI: no text box, just a glowing System icon */
+  body.ingame h1, body.ingame #game > p.muted { display:none; }
+  #cmdForm { display:none; position:fixed; left:50%; bottom:110px; transform:translateX(-50%); width:min(90vw,480px); z-index:40; }
+  body.typing #cmdForm { display:flex; }
+  #dock { position:fixed; left:0; right:0; bottom:28px; display:flex; justify-content:center; align-items:center; gap:22px; z-index:45; }
+  #dock[hidden] { display:none; }
+  #dock button { background:rgba(20,60,120,0.25); border:1px solid rgba(127,200,255,0.6); color:#bfe6ff; border-radius:50%;
+    box-shadow:0 0 12px rgba(80,170,255,0.45); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); padding:0; }
+  #kbd, #signout { width:40px; height:40px; font-size:18px; opacity:0.55; }
+  #mic { width:72px; height:72px; font-size:32px; text-shadow:0 0 8px #7fc8ff; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #mic.rec { background:rgba(120,200,255,0.35); box-shadow:0 0 28px rgba(120,210,255,0.95); animation:pulse 1s infinite; }
+  #mic.busy { opacity:0.6; }
+  @keyframes pulse { 50% { transform:scale(1.08); } }
+
   /* Translucent System overlay */
   body.quiet #out, body.quiet #micHint { display:none; }
   /* Live camera background */
@@ -50,16 +63,19 @@
   </div>
 </div>
 
+<div id="dock" hidden>
+  <button type="button" id="kbd" title="Type a command">⌨</button>
+  <button type="button" id="mic" title="Hold to speak to the System">◈</button>
+  <button type="button" id="signout" title="Sign out">⏻</button>
+</div>
 <div id="game" hidden>
   <p class="muted">Signed in as <span id="who"></span>. Try typing <b>status</b> or <b>help</b>.</p>
   <form id="cmdForm" class="row">
     <input id="cmd" autocomplete="off" placeholder="Speak to the System...">
     <button type="submit">Send</button>
-    <button type="button" id="mic" title="Hold to talk">🎤</button>
   </form>
   <p class="muted" id="micHint">Hold the 🎤 button (or the space bar when the box is empty) and speak a command.</p>
   <div id="out"></div>
-  <button id="signout" class="muted">Sign out</button>
 </div>
 
 <script type="module">
@@ -145,6 +161,8 @@
     const { data: { user } } = await supabase.auth.getUser();
     $('auth').hidden = !!user;
     $('game').hidden = !user;
+    $('dock').hidden = !user;
+    document.body.classList.toggle('ingame', !!user);
     if (user) {
       $('who').textContent = user.email;
       if (localStorage.getItem('camera') !== '0') startCamera();
@@ -199,10 +217,15 @@
     if (result) say(result);
   }
 
+  $('kbd').onclick = () => {
+    const on = document.body.classList.toggle('typing');
+    if (on) $('cmd').focus();
+  };
   $('cmdForm').onsubmit = async (e) => {
     e.preventDefault();
     const raw = $('cmd').value;
     $('cmd').value = '';
+    document.body.classList.remove('typing');
     await runCommand(raw);
   };
 
@@ -227,8 +250,12 @@
     recorder = null;
     $('mic').classList.remove('rec');
     $('micHint').textContent = 'Transcribing...';
+    $('mic').classList.add('busy');
   }
   async function sendAudio() {
+    try { await sendAudioInner(); } finally { $('mic').classList.remove('busy'); }
+  }
+  async function sendAudioInner() {
     const blob = new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' });
     const { data: { session } } = await supabase.auth.getSession();
     try {
@@ -240,15 +267,17 @@
       const out = await res.json();
       if (!res.ok) throw new Error(out.error || res.status);
       $('micHint').textContent = out.transcript ? `Heard: "${out.transcript}"` : "Didn't catch that. Try again.";
+      if (!out.transcript) showOverlay("Didn't catch that. Try again.");
       if (out.transcript) { $('cmd').value = out.transcript; await runCommand(out.transcript); $('cmd').value = ''; }
     } catch (err) {
       $('micHint').textContent = `Voice error: ${err.message}`;
+      showOverlay(`Voice error: ${err.message}`);
     }
   }
   const mic = $('mic');
   mic.addEventListener('pointerdown', (e) => { e.preventDefault(); startRec(); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => mic.addEventListener(ev, stopRec));
-  document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat && !$('cmd').value && !$('game').hidden) { e.preventDefault(); startRec(); } });
+  document.addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat && !document.body.classList.contains('typing') && !$('game').hidden) { e.preventDefault(); startRec(); } });
   document.addEventListener('keyup', (e) => { if (e.code === 'Space') stopRec(); });
 
   supabase.auth.onAuthStateChange(() => showGame());
